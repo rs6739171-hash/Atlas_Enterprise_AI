@@ -1,0 +1,23 @@
+{
+    "sqltools.connections": [
+        {
+            "pgOptions": {
+                "ssl": {
+                    "rejectUnauthorized": false
+                }
+            },
+            "ssh": "Disabled",
+            "previewLimit": 50,
+            "server": "db.ovkgpgcztefbyptuvzzc.supabase.co",
+            "port": 5432,
+            "sshOptions": {
+                "port": 22
+            },
+            "driver": "PostgreSQL",
+            "name": "Atlas Enterprise AI - Dev",
+            "database": "postgres",
+            "username": "postgres",
+            "askForPassword": true
+        }
+    ]
+}
