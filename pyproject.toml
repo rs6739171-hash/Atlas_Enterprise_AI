@@ -1,0 +1,31 @@
+[project]
+name = "atlas-enterprise-ai"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "rs6739171-hash", email = "rs6739171@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.165.0",
+    "glassflow-rius>=1.6.0",
+    "google-genai>=3.6.1",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "langchain-google-genai>=4.5.3",
+    "langgraph>=1.2.24",
+    "pinecone>=10.3.0",
+    "psycopg[binary,pool]>=3.3.9",
+    "pydantic-settings>=2.16.3",
+    "pypdf>=7.2.0",
+    "python-docx>=1.2.0",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+atlas-enterprise-ai = "atlas_enterprise_ai:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"

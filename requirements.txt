@@ -1,0 +1,26 @@
+# Web Framework & Templates
+fastapi[standard]
+jinja2
+
+# Configuration & Environment
+pydantic-settings
+python-dotenv
+
+# Database
+psycopg[binary,pool]
+
+# Document Processing
+pypdf
+python-docx
+
+# HTTP Client
+httpx
+
+# AI Models, Agents & Vector Store
+google-genai
+langchain-google-genai
+langgraph
+pinecone
+
+# Observability
+glassflow-rius
