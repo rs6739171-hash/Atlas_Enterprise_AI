@@ -8,6 +8,8 @@ python-dotenv
 
 # Database
 psycopg[binary,pool]
+sqlalchemy
+sqlmodel
 
 # Document Processing
 pypdf
