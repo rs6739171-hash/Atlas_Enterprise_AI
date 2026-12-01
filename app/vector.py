@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import Any
 
 from pinecone import Pinecone, ServerlessSpec
+from pinecone.errors import NotFoundError
 
 from app.config import Settings, settings
 from app.models import ModelManager, models
@@ -244,12 +245,29 @@ class VectorStore:
     ) -> None:
         """Delete vectors from Pinecone by IDs, metadata filter, or entire namespace."""
         index = self.get_index()
-        index.delete(
-            ids=list(ids) if ids is not None else None,
-            filter=dict(metadata_filter) if metadata_filter else None,
-            delete_all=delete_all,
-            namespace=namespace,
-        )
+        try:
+            index.delete(
+                ids=list(ids) if ids is not None else None,
+                filter=dict(metadata_filter) if metadata_filter else None,
+                delete_all=delete_all,
+                namespace=namespace,
+            )
+        except NotFoundError:
+            return
+
+    def delete_by_prefix(self, prefix: str, *, namespace: str = "") -> int:
+        """Delete all vectors whose IDs start with prefix and return the deleted count."""
+        index = self.get_index()
+        deleted = 0
+        try:
+            for page in index.list(prefix=prefix, namespace=namespace):
+                ids = [item.id for item in page.vectors]
+                if ids:
+                    index.delete(ids=ids, namespace=namespace)
+                    deleted += len(ids)
+        except NotFoundError:
+            return 0
+        return deleted
 
     def delete_index(self, name: str | None = None) -> None:
         """Delete a Pinecone index if it exists."""
