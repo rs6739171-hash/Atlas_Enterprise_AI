@@ -1,7 +1,4 @@
 """Gemini LLM and embedding model initialization with Rius tracing."""
-
-from __future__ import annotations
-
 from functools import lru_cache
 
 from langchain_google_genai import (

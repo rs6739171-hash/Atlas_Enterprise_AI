@@ -1,7 +1,4 @@
 """GlassFlow Rius observability wrapper and LangChain callback handler."""
-
-from __future__ import annotations
-
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
@@ -261,6 +258,24 @@ class RiusObservability:
             operation=operation,
         ) as gen:
             yield gen
+
+    @contextmanager
+    def trace_retriever(
+        self,
+        *,
+        data_source_id: str,
+        top_k: int,
+        input_value: Any = None,
+    ) -> Iterator[Observation]:
+        """Trace a vector database similarity search as a RETRIEVER span."""
+        with rius.start_as_current_span(
+            f"retrieval {data_source_id}",
+            kind=SpanKind.RETRIEVER,
+            input=input_value,
+            data_source_id=data_source_id,
+            top_k=top_k,
+        ) as span:
+            yield span
 
     def flush(self, timeout_millis: int = 15_000) -> bool:
         """Flush buffered Rius spans and report whether export succeeded."""
