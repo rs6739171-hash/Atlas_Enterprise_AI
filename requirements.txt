@@ -15,7 +15,8 @@ sqlmodel
 pypdf
 python-docx
 
-# HTTP Client
+# HTTP & AWS Clients
+boto3
 httpx
 
 # AI Models, Agents & Vector Store
