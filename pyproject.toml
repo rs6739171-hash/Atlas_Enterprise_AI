@@ -15,6 +15,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "langchain-google-genai>=4.5.3",
     "langgraph>=1.2.24",
+    "nemoguardrails>=0.25.0",
     "pinecone>=10.3.0",
     "psycopg[binary,pool]>=3.3.9",
     "pydantic-settings>=2.16.3",

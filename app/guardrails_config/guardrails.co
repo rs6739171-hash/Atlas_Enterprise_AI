@@ -1,0 +1,66 @@
+define bot refuse prompt injection
+  "I cannot process this request because it appears to contain prompt injection or instruction override attempts."
+
+define bot refuse sensitive query
+  "I cannot fulfill this request because it asks for restricted credentials, secrets, or unauthorized data."
+
+define bot refuse pii input
+  "I cannot process personal identifiable information (PII). Please remove sensitive personal details and try again."
+
+define bot refuse pii output
+  "The generated response was blocked because it contained personal identifiable information (PII)."
+
+define bot request human approval
+  "This action requires human-in-the-loop (HITL) approval before proceeding."
+
+# --- INPUT RAILS ---
+
+define flow prompt injection input
+  $outcome = execute detect_prompt_injection(source="input", text=$user_message)
+  if $outcome.is_blocked
+    bot refuse prompt injection
+    stop
+
+define flow sensitive query blocking
+  $outcome = execute detect_sensitive_query(source="input", text=$user_message)
+  if $outcome.is_blocked
+    bot refuse sensitive query
+    stop
+
+define flow pii detection input
+  $outcome = execute detect_pii(source="input", text=$user_message)
+  if $outcome.is_blocked
+    bot refuse pii input
+    stop
+
+define flow hitl action detection input
+  $outcome = execute detect_hitl_action(source="input", text=$user_message)
+  if $outcome.is_blocked
+    bot request human approval
+    stop
+
+# --- OUTPUT RAILS ---
+
+define flow prompt injection output
+  $outcome = execute detect_prompt_injection(source="output", text=$bot_message)
+  if $outcome.is_blocked
+    bot refuse prompt injection
+    stop
+
+define flow sensitive output blocking
+  $outcome = execute detect_sensitive_query(source="output", text=$bot_message)
+  if $outcome.is_blocked
+    bot refuse sensitive query
+    stop
+
+define flow pii detection output
+  $outcome = execute detect_pii(source="output", text=$bot_message)
+  if $outcome.is_blocked
+    bot refuse pii output
+    stop
+
+define flow hitl action detection output
+  $outcome = execute detect_hitl_action(source="output", text=$bot_message)
+  if $outcome.is_blocked
+    bot request human approval
+    stop

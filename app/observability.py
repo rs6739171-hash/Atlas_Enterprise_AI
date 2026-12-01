@@ -277,6 +277,28 @@ class RiusObservability:
         ) as span:
             yield span
 
+    @contextmanager
+    def trace_span(
+        self,
+        name: str,
+        *,
+        kind: SpanKind = SpanKind.CHAIN,
+        input_value: Any = None,
+        user_id: str | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> Iterator[Observation]:
+        """Trace a pipeline stage or worker operation as a Rius span."""
+        with rius.start_as_current_span(
+            name,
+            kind=kind,
+            input=input_value,
+            user_id=user_id,
+        ) as span:
+            for key, value in (attributes or {}).items():
+                if value is not None:
+                    span.set_attribute(key, value)
+            yield span
+
     def flush(self, timeout_millis: int = 15_000) -> bool:
         """Flush buffered Rius spans and report whether export succeeded."""
         return self.client.flush(timeout_millis=timeout_millis)

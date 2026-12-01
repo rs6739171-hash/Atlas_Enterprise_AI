@@ -24,5 +24,8 @@ langchain-google-genai
 langgraph
 pinecone
 
+# Guardrails
+nemoguardrails
+
 # Observability
 glassflow-rius

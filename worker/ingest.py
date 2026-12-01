@@ -153,87 +153,155 @@ def ingest_document(
 ) -> dict[str, object]:
     """Ingest one document from local storage into Pinecone and update Postgres status."""
     target_obs = obs or observability()
-    target_models = model_manager or models()
+    target_models = model_manager or (
+        models() if obs is None else ModelManager(obs=target_obs)
+    )
     target_store = store or VectorStore(model_manager=target_models, obs=target_obs)
 
-    with connection() as conn:
-        doc = _fetch_document(conn, document_id)
-        _set_document_status(conn, doc["id"], "processing")
-        conn.commit()
-
     try:
-        local_path = resolve_document_path(doc["s3_key"], file_path=file_path)
-        raw_text = extract_text(local_path)
-        chunks = chunk_text(raw_text, chunk_size=chunk_size, overlap=overlap)
-        if not chunks:
-            raise ValueError(f"No chunks produced for document {doc['id']}")
+        with target_obs.trace_span(
+            "ingest_document",
+            input_value={
+                "document_id": str(document_id),
+                "chunk_size": chunk_size,
+                "overlap": overlap,
+                "namespace": namespace,
+            },
+        ) as root_span:
+            with connection() as conn:
+                doc = _fetch_document(conn, document_id)
+                _set_document_status(conn, doc["id"], "processing")
+                conn.commit()
 
-        embeddings = target_models.embed_documents(chunks)
-        doc_id_str = str(doc["id"])
-        version = int(doc["current_version"])
+            doc_id_str = str(doc["id"])
+            version = int(doc["current_version"])
+            root_span.set_attribute("document.id", doc_id_str)
+            root_span.set_attribute("tenant.id", doc["tenant_id"])
+            root_span.set_attribute("document.s3_key", doc["s3_key"])
+            root_span.set_attribute("document.version", version)
+            root_span.set_attribute("user.id", doc["owner_sub"])
 
-        vectors = [
-            {
-                "id": f"{doc_id_str}:v{version}:{idx}",
-                "values": vec,
-                "metadata": {
+            try:
+                with target_obs.trace_span(
+                    "ingest.extract_text",
+                    input_value={"s3_key": doc["s3_key"]},
+                ) as extract_span:
+                    local_path = resolve_document_path(
+                        doc["s3_key"], file_path=file_path
+                    )
+                    extract_span.set_attribute(
+                        "file.extension", local_path.suffix.lower()
+                    )
+                    raw_text = extract_text(local_path)
+                    extract_span.set_attribute("text.chars", len(raw_text))
+                    extract_span.set_output({"chars": len(raw_text)})
+
+                with target_obs.trace_span(
+                    "ingest.chunk_text",
+                    input_value={
+                        "chars": len(raw_text),
+                        "chunk_size": chunk_size,
+                        "overlap": overlap,
+                    },
+                ) as chunk_span:
+                    chunks = chunk_text(
+                        raw_text, chunk_size=chunk_size, overlap=overlap
+                    )
+                    if not chunks:
+                        raise ValueError(f"No chunks produced for document {doc['id']}")
+                    chunk_span.set_attribute("chunk.count", len(chunks))
+                    chunk_span.set_output({"chunks": len(chunks)})
+
+                embeddings = target_models.embed_documents(chunks)
+
+                vectors = [
+                    {
+                        "id": f"{doc_id_str}:v{version}:{idx}",
+                        "values": vec,
+                        "metadata": {
+                            "document_id": doc_id_str,
+                            "tenant_id": doc["tenant_id"],
+                            "title": doc["title"],
+                            "s3_key": doc["s3_key"],
+                            "allowed_groups": list(doc["allowed_groups"]),
+                            "version": version,
+                            "chunk_index": idx,
+                            "text": chunk,
+                        },
+                    }
+                    for idx, (chunk, vec) in enumerate(
+                        zip(chunks, embeddings, strict=True)
+                    )
+                ]
+
+                with target_obs.trace_span(
+                    "ingest.pinecone_upsert",
+                    input_value={
+                        "index": target_store.index_name,
+                        "namespace": namespace,
+                        "vectors": len(vectors),
+                    },
+                ) as upsert_span:
+                    # Ensure index exists and remove any stale vectors for this document ID.
+                    target_store.get_index()
+                    deleted_count = target_store.delete_by_prefix(
+                        f"{doc_id_str}:", namespace=namespace
+                    )
+                    upserted_count = target_store.upsert_vectors(
+                        vectors, namespace=namespace
+                    )
+                    upsert_span.set_attribute(
+                        "pinecone.index", target_store.index_name
+                    )
+                    upsert_span.set_attribute("pinecone.deleted_vectors", deleted_count)
+                    upsert_span.set_attribute(
+                        "pinecone.upserted_vectors", upserted_count
+                    )
+                    upsert_span.set_output(
+                        {"deleted": deleted_count, "upserted": upserted_count}
+                    )
+
+                with connection() as conn:
+                    _set_document_status(conn, doc["id"], "ready")
+                    audit(
+                        conn,
+                        doc["owner_sub"],
+                        doc["tenant_id"],
+                        "document_ingested",
+                        {
+                            "document_id": doc_id_str,
+                            "s3_key": doc["s3_key"],
+                            "version": version,
+                            "chunks": len(chunks),
+                            "upserted": upserted_count,
+                        },
+                    )
+                    conn.commit()
+
+                result: dict[str, object] = {
                     "document_id": doc_id_str,
-                    "tenant_id": doc["tenant_id"],
-                    "title": doc["title"],
-                    "s3_key": doc["s3_key"],
-                    "allowed_groups": list(doc["allowed_groups"]),
-                    "version": version,
-                    "chunk_index": idx,
-                    "text": chunk,
-                },
-            }
-            for idx, (chunk, vec) in enumerate(zip(chunks, embeddings, strict=True))
-        ]
-
-        # Ensure index exists and remove any stale vectors for this document ID.
-        target_store.get_index()
-        target_store.delete_by_prefix(f"{doc_id_str}:", namespace=namespace)
-        upserted_count = target_store.upsert_vectors(vectors, namespace=namespace)
-
-        with connection() as conn:
-            _set_document_status(conn, doc["id"], "ready")
-            audit(
-                conn,
-                doc["owner_sub"],
-                doc["tenant_id"],
-                "document_ingested",
-                {
-                    "document_id": doc_id_str,
-                    "s3_key": doc["s3_key"],
-                    "version": version,
+                    "status": "ready",
                     "chunks": len(chunks),
                     "upserted": upserted_count,
-                },
-            )
-            conn.commit()
-
-        return {
-            "document_id": doc_id_str,
-            "status": "ready",
-            "chunks": len(chunks),
-            "upserted": upserted_count,
-        }
-    except Exception as exc:
-        with connection() as conn:
-            _set_document_status(conn, doc["id"], "failed")
-            audit(
-                conn,
-                doc["owner_sub"],
-                doc["tenant_id"],
-                "document_ingest_failed",
-                {
-                    "document_id": str(doc["id"]),
-                    "s3_key": doc["s3_key"],
-                    "error": f"{type(exc).__name__}: {exc}",
-                },
-            )
-            conn.commit()
-        raise
+                }
+                root_span.set_output(result)
+                return result
+            except Exception as exc:
+                with connection() as conn:
+                    _set_document_status(conn, doc["id"], "failed")
+                    audit(
+                        conn,
+                        doc["owner_sub"],
+                        doc["tenant_id"],
+                        "document_ingest_failed",
+                        {
+                            "document_id": doc_id_str,
+                            "s3_key": doc["s3_key"],
+                            "error": f"{type(exc).__name__}: {exc}",
+                        },
+                    )
+                    conn.commit()
+                raise
     finally:
         target_obs.flush()
 
@@ -248,35 +316,45 @@ def ingest_pending(
     obs: RiusObservability | None = None,
 ) -> list[dict[str, object]]:
     """Process all documents currently marked 'pending' in PostgreSQL."""
+    target_obs = obs or observability()
     with connection() as conn:
         rows = conn.execute(
             "SELECT id FROM documents WHERE status = 'pending' ORDER BY created_at ASC"
         ).fetchall()
 
     results: list[dict[str, object]] = []
-    for row in rows:
-        doc_id = row["id"]
-        try:
-            results.append(
-                ingest_document(
-                    doc_id,
-                    chunk_size=chunk_size,
-                    overlap=overlap,
-                    namespace=namespace,
-                    store=store,
-                    model_manager=model_manager,
-                    obs=obs,
-                )
-            )
-        except Exception as exc:
-            results.append(
-                {
-                    "document_id": str(doc_id),
-                    "status": "failed",
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-            )
-    return results
+    try:
+        with target_obs.trace_span(
+            "ingest_pending",
+            input_value={"pending_count": len(rows), "namespace": namespace},
+        ) as batch_span:
+            for row in rows:
+                doc_id = row["id"]
+                try:
+                    results.append(
+                        ingest_document(
+                            doc_id,
+                            chunk_size=chunk_size,
+                            overlap=overlap,
+                            namespace=namespace,
+                            store=store,
+                            model_manager=model_manager,
+                            obs=target_obs,
+                        )
+                    )
+                except Exception as exc:
+                    results.append(
+                        {
+                            "document_id": str(doc_id),
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                    )
+            batch_span.set_attribute("ingest.total_processed", len(results))
+            batch_span.set_output({"processed": len(results)})
+            return results
+    finally:
+        target_obs.flush()
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -302,24 +380,27 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
-    if args.pending:
-        results = ingest_pending(
+    try:
+        if args.pending:
+            results = ingest_pending(
+                chunk_size=args.chunk_size,
+                overlap=args.overlap,
+                namespace=args.namespace,
+            )
+            print(f"Processed {len(results)} pending document(s): {results}")
+            return 1 if any(r.get("status") == "failed" for r in results) else 0
+
+        result = ingest_document(
+            args.document_id,
+            file_path=args.file_path,
             chunk_size=args.chunk_size,
             overlap=args.overlap,
             namespace=args.namespace,
         )
-        print(f"Processed {len(results)} pending document(s): {results}")
-        return 1 if any(r.get("status") == "failed" for r in results) else 0
-
-    result = ingest_document(
-        args.document_id,
-        file_path=args.file_path,
-        chunk_size=args.chunk_size,
-        overlap=args.overlap,
-        namespace=args.namespace,
-    )
-    print(result)
-    return 0
+        print(result)
+        return 0
+    finally:
+        observability().shutdown()
 
 
 if __name__ == "__main__":

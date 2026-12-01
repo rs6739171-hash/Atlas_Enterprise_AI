@@ -1,0 +1,17 @@
+colang_version: "1.0"
+
+models: []
+
+rails:
+  input:
+    flows:
+      - prompt injection input
+      - sensitive query blocking
+      - pii detection input
+      - hitl action detection input
+  output:
+    flows:
+      - prompt injection output
+      - sensitive output blocking
+      - pii detection output
+      - hitl action detection output
