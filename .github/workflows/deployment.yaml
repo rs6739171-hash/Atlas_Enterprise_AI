@@ -99,7 +99,7 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY || secrets.EC2_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           EMBED_DIM: ${{ vars.EMBED_DIM || secrets.EMBED_DIM || '1024' }}
           PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
@@ -121,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           install -m 600 /dev/null /tmp/ec2_key.pem
-          printf '%s\n' "$EC2_SSH_KEY" > /tmp/ec2_key.pem
+          printf '%s\n' "$EC2_SSH_KEY" | tr -d '\r' > /tmp/ec2_key.pem
           chmod 600 /tmp/ec2_key.pem
 
           cat > /tmp/atlas.env <<EOF

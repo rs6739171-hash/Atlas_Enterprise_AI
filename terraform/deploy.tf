@@ -21,7 +21,7 @@ variable "subnet_cidr" {
 variable "ec2_key_name" {
   description = "Optional existing EC2 Key Pair name for SSH access."
   type        = string
-  default     = null
+  default     = "linux_practice"
 }
 
 variable "ssh_cidr" {
