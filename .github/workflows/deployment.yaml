@@ -121,8 +121,32 @@ jobs:
         run: |
           set -euo pipefail
           install -m 600 /dev/null /tmp/ec2_key.pem
-          printf '%s\n' "$EC2_SSH_KEY" | tr -d '\r' > /tmp/ec2_key.pem
+          CLEAN_KEY="$(printf '%s' "$EC2_SSH_KEY" | tr -d '\r' | sed -e 's/^"//' -e 's/"$//' -e 's/\\n/\n/g')"
+          printf '%s\n' "$CLEAN_KEY" > /tmp/ec2_key.pem
           chmod 600 /tmp/ec2_key.pem
+
+          if ! ssh-keygen -y -P "" -f /tmp/ec2_key.pem >/dev/null 2>&1; then
+            echo "EC2_KEY/EC2_SSH_KEY missing or invalid PEM; using ephemeral EC2 Instance Connect key."
+            rm -f /tmp/ec2_key.pem /tmp/ec2_key.pem.pub /tmp/ec2_key.pem.pub
+            ssh-keygen -t ed25519 -N "" -f /tmp/ec2_key.pem >/dev/null
+            chmod 600 /tmp/ec2_key.pem
+            INSTANCE_ID="$(aws ec2 describe-instances \
+              --region "${AWS_REGION}" \
+              --filters "Name=ip-address,Values=${EC2_HOST}" "Name=instance-state-name,Values=running" \
+              --query "Reservations[0].Instances[0].InstanceId" \
+              --output text)"
+            AZ="$(aws ec2 describe-instances \
+              --region "${AWS_REGION}" \
+              --instance-ids "${INSTANCE_ID}" \
+              --query "Reservations[0].Instances[0].Placement.AvailabilityZone" \
+              --output text)"
+            aws ec2-instance-connect send-ssh-public-key \
+              --region "${AWS_REGION}" \
+              --instance-id "${INSTANCE_ID}" \
+              --availability-zone "${AZ}" \
+              --instance-os-user ubuntu \
+              --ssh-public-key "file:///tmp/ec2_key.pem.pub" >/dev/null
+          fi
 
           cat > /tmp/atlas.env <<EOF
           GEMINI_API_KEY=${GEMINI_API_KEY}
@@ -169,4 +193,4 @@ jobs:
           curl -fsS http://127.0.0.1:8000/health
           EOF
 
-          rm -f /tmp/ec2_key.pem
+          rm -f /tmp/ec2_key.pem /tmp/ec2_key.pem.pub
