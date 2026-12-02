@@ -32,6 +32,18 @@ resource "aws_s3_bucket_public_access_block" "atlas-enterprise-ai" {
   restrict_public_buckets = true
 }
 
+resource "aws_s3_bucket_cors_configuration" "atlas-enterprise-ai" {
+  bucket = aws_s3_bucket.atlas-enterprise-ai.id
+
+  cors_rule {
+    allowed_headers = ["*"]
+    allowed_methods = ["PUT", "GET", "HEAD"]
+    allowed_origins = ["http://127.0.0.1:8000", "http://localhost:8000"]
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3600
+  }
+}
+
 locals {
   atlas_docs_dir = "${path.module}/../ATLAS_DOCS"
   pdf_files = toset([

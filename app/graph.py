@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import re
 from typing import Any, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -20,6 +21,29 @@ _SYSTEM_PROMPT = (
     "Cite supporting passage numbers inline like [1], [2].\n"
     "If the evidence does not support an answer, say so clearly and do not guess."
 )
+
+_GREETING_SYSTEM_PROMPT = (
+    "You are Atlas Enterprise AI, a polite and concise enterprise knowledge assistant.\n"
+    "Respond naturally to the user's greeting or conversational pleasantry in 1-2 sentences, "
+    "and invite them to ask questions about their organization's documents."
+)
+
+_GREETING_RE = re.compile(
+    r"^\s*(?:"
+    r"hi+|hello+|hey+|hola|namaste|greetings|"
+    r"good\s+(?:morning|afternoon|evening|day)|"
+    r"how\s+(?:are\s+you|is\s+it\s+going|do\s+you\s+do)|"
+    r"what(?:'s|\s+is)\s+up|"
+    r"thanks?(?:\s+you)?|thank\s+you(?:\s+(?:so|very)\s+much)?|"
+    r"bye+|goodbye|see\s+you|"
+    r"who\s+are\s+you|what\s+can\s+you\s+do"
+    r")(?:[\s,!?.]*)$",
+    re.I,
+)
+
+
+def _is_conversational_greeting(text: str) -> bool:
+    return bool(_GREETING_RE.match(text or ""))
 
 
 class State(TypedDict, total=False):
@@ -116,8 +140,26 @@ def guard(s: State) -> dict[str, Any]:
 
 
 def route_after_guard(s: State) -> str:
-    """Proceed to retrieval only when input guardrails pass."""
-    return "retrieve" if s.get("status", "ok") == "ok" else "blocked"
+    """Route blocked inputs to END, greetings to greeting, and queries to retrieve."""
+    if s.get("status", "ok") != "ok":
+        return "blocked"
+    if _is_conversational_greeting(s.get("question", "")):
+        return "greeting"
+    return "retrieve"
+
+
+def greeting(s: State) -> dict[str, Any]:
+    """Respond warmly to normal greetings without requiring document evidence."""
+    prompt_messages: list[BaseMessage] = [
+        SystemMessage(content=_GREETING_SYSTEM_PROMPT),
+        HumanMessage(content=s["question"]),
+    ]
+    response = models().llm.invoke(prompt_messages)
+    return {
+        "answer": _extract_response_text(response),
+        "sources": [],
+        "status": "answered",
+    }
 
 
 def retrieve(s: State) -> dict[str, Any]:
@@ -222,6 +264,7 @@ def make_graph():
     g = StateGraph(State)
     for name, fn in (
         ("guard", guard),
+        ("greeting", greeting),
         ("retrieve", retrieve),
         ("no_evidence", no_evidence),
         ("generate", generate),
@@ -233,8 +276,9 @@ def make_graph():
     g.add_conditional_edges(
         "guard",
         route_after_guard,
-        {"retrieve": "retrieve", "blocked": END},
+        {"retrieve": "retrieve", "greeting": "greeting", "blocked": END},
     )
+    g.add_edge("greeting", "validate")
     g.add_conditional_edges(
         "retrieve",
         route,

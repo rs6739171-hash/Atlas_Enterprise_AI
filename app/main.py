@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 import time
 from typing import Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.backend import services
 from app.backend.auth import Principal, get_principal, parse_uuid
@@ -27,6 +29,7 @@ from app.backend.schemas import (
     PresignUploadResponse,
     RegisterDocumentRequest,
 )
+from app.db import close_pool
 from app.memory import clear_history, list_conversations, load_history
 from app.observability import observability
 
@@ -36,6 +39,10 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        try:
+            close_pool()
+        except Exception:
+            pass
         try:
             observability().shutdown()
         except Exception:
@@ -48,6 +55,9 @@ app = FastAPI(
     description="Enterprise RAG API with S3 uploads, ingestion, chat, HITL approvals, and metrics.",
     lifespan=lifespan,
 )
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.middleware("http")
@@ -63,9 +73,9 @@ async def track_request_metrics(request: Request, call_next):
     return response
 
 
-@app.get("/")
-def root() -> dict[str, str]:
-    return {"service": "Atlas Enterprise AI", "status": "ok", "docs": "/docs"}
+@app.get("/", include_in_schema=False)
+def root() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")
