@@ -840,43 +840,47 @@ function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const refreshAll = useCallback(async () => {
-    try {
-      const baseHealth = await apiFetch("/health", identity);
-      setHealth((prev) => ({ ...(prev || {}), ...baseHealth }));
-    } catch {
-      // ignore base health error
-    }
-    const [hRes, docsRes, appsRes, metRes] = await Promise.allSettled([
-      apiFetch("/health?check_db=true", identity),
-      apiFetch("/documents", identity),
-      apiFetch("/approvals", identity),
-      apiFetch("/metrics", identity),
-    ]);
-    if (hRes.status === "fulfilled") {
-      setHealth(hRes.value);
-    } else {
-      setHealth((prev) => ({
-        ...(prev || {}),
-        status: "degraded",
-        database: "error",
-        error: hRes.reason?.message,
-      }));
-    }
-    if (docsRes.status === "fulfilled") setDocuments(docsRes.value);
-    if (appsRes.status === "fulfilled") setApprovals(appsRes.value);
-    if (metRes.status === "fulfilled") setMetrics(metRes.value);
-  }, [identity]);
+  const refreshAll = useCallback(
+    async (isPoll = true) => {
+      const opts = isPoll ? { headers: { "X-Atlas-Poll": "1" } } : {};
+      const [hRes, docsRes, appsRes, metRes] = await Promise.allSettled([
+        apiFetch("/health?check_db=true", identity, opts),
+        apiFetch("/documents", identity, opts),
+        apiFetch("/approvals", identity, opts),
+        apiFetch("/metrics", identity, opts),
+      ]);
+      if (hRes.status === "fulfilled") {
+        setHealth(hRes.value);
+      } else {
+        try {
+          const baseHealth = await apiFetch("/health", identity, opts);
+          setHealth({ ...baseHealth, status: "degraded", database: "error" });
+        } catch {
+          setHealth((prev) => ({
+            ...(prev || {}),
+            status: "degraded",
+            database: "error",
+            error: hRes.reason?.message,
+          }));
+        }
+      }
+      if (docsRes.status === "fulfilled") setDocuments(docsRes.value);
+      if (appsRes.status === "fulfilled") setApprovals(appsRes.value);
+      if (metRes.status === "fulfilled") setMetrics(metRes.value);
+    },
+    [identity]
+  );
 
   useEffect(() => {
-    refreshAll();
+    refreshAll(true);
   }, [refreshAll]);
 
   useEffect(() => {
     if (!polling) return;
-    const id = setInterval(refreshAll, 4000);
+    const hasActiveJob = documents.some((d) => d.status === "pending" || d.status === "processing");
+    const id = setInterval(() => refreshAll(true), hasActiveJob ? 4000 : 12000);
     return () => clearInterval(id);
-  }, [polling, refreshAll]);
+  }, [polling, documents, refreshAll]);
 
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
   const rt = metrics?.runtime || {};
@@ -904,7 +908,7 @@ function App() {
           <button className="btn" onClick=${() => setPolling((p) => !p)}>
             ${polling ? "Pause Live" : "Resume Live"}
           </button>
-          <button className="btn btn-primary" onClick=${refreshAll}>Refresh</button>
+          <button className="btn btn-primary" onClick=${() => refreshAll(false)}>Refresh</button>
         </div>
       </header>
 

@@ -60,6 +60,9 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+_IGNORED_METRIC_PATHS = frozenset({"/health", "/metrics", "/favicon.ico"})
+
+
 @app.middleware("http")
 async def track_request_metrics(request: Request, call_next):
     started = time.perf_counter()
@@ -67,9 +70,11 @@ async def track_request_metrics(request: Request, call_next):
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     route = request.scope.get("route")
     path_label = getattr(route, "path", request.url.path)
-    metrics_recorder.record_request(
-        f"{request.method} {path_label}", response.status_code, elapsed_ms
-    )
+    is_poll = request.headers.get("x-atlas-poll") == "1"
+    if not is_poll and path_label not in _IGNORED_METRIC_PATHS and not request.url.path.startswith("/static"):
+        metrics_recorder.record_request(
+            f"{request.method} {path_label}", response.status_code, elapsed_ms
+        )
     return response
 
 
