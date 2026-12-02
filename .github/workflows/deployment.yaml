@@ -171,6 +171,9 @@ jobs:
           S3_BUCKET=${S3_BUCKET}
           EOF
           sed -i 's/^[[:space:]]*//' /tmp/atlas.env
+          tr -d '\r' < /tmp/atlas.env > /tmp/atlas.env.clean
+          sed -i -E 's/^([A-Za-z0-9_]+)="?(.*)"$/\1=\2/' /tmp/atlas.env.clean
+          mv /tmp/atlas.env.clean /tmp/atlas.env
 
           scp -i /tmp/ec2_key.pem -o StrictHostKeyChecking=no /tmp/atlas.env ubuntu@"${EC2_HOST}":/home/ubuntu/.env
           rm -f /tmp/atlas.env
