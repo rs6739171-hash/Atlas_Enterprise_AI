@@ -1,0 +1,16 @@
+.git
+.gitignore
+.venv
+.env
+.env.*
+__pycache__/
+*.py[codz]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+worker/downloads/
+ATLAS_DOCS/
+tests/
