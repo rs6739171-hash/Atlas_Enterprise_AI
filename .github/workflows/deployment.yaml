@@ -175,22 +175,36 @@ jobs:
           scp -i /tmp/ec2_key.pem -o StrictHostKeyChecking=no /tmp/atlas.env ubuntu@"${EC2_HOST}":/home/ubuntu/.env
           rm -f /tmp/atlas.env
 
-          ssh -i /tmp/ec2_key.pem -o StrictHostKeyChecking=no ubuntu@"${EC2_HOST}" <<EOF
+          ECR_PASS="$(aws ecr get-login-password --region "${AWS_REGION}")"
+
+          ssh -i /tmp/ec2_key.pem -o StrictHostKeyChecking=no ubuntu@"${EC2_HOST}" "ECR_PASS='${ECR_PASS}' ECR_REGISTRY='${ECR_REGISTRY}' ECR_REPOSITORY='${ECR_REPOSITORY}' IMAGE_TAG='${IMAGE_TAG}' bash -s" <<'EOF'
           set -euo pipefail
           chmod 600 /home/ubuntu/.env
-          aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}
-          docker pull ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}
-          docker stop atlas-enterprise-ai || true
-          docker rm atlas-enterprise-ai || true
-          docker run -d \
+          if ! command -v docker >/dev/null 2>&1; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io
+            sudo systemctl enable --now docker
+            sudo usermod -aG docker ubuntu || true
+          fi
+          printf '%s' "$ECR_PASS" | sudo docker login --username AWS --password-stdin "$ECR_REGISTRY"
+          sudo docker pull "${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          sudo docker stop atlas-enterprise-ai || true
+          sudo docker rm atlas-enterprise-ai || true
+          sudo docker run -d \
             --name atlas-enterprise-ai \
             --restart unless-stopped \
             -p 8000:8000 \
             --env-file /home/ubuntu/.env \
-            ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}
-          docker image prune -f
-          sleep 5
-          curl -fsS http://127.0.0.1:8000/health
+            "${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          sudo docker image prune -f
+          for i in $(seq 1 10); do
+            if curl -fsS http://127.0.0.1:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          sudo docker logs --tail 50 atlas-enterprise-ai
+          exit 1
           EOF
 
           rm -f /tmp/ec2_key.pem /tmp/ec2_key.pem.pub
