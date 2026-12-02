@@ -38,7 +38,11 @@ resource "aws_s3_bucket_cors_configuration" "atlas-enterprise-ai" {
   cors_rule {
     allowed_headers = ["*"]
     allowed_methods = ["PUT", "GET", "HEAD"]
-    allowed_origins = ["http://127.0.0.1:8000", "http://localhost:8000"]
+    allowed_origins = [
+      "http://127.0.0.1:8000",
+      "http://localhost:8000",
+      "http://13.234.48.70:8000",
+    ]
     expose_headers  = ["ETag"]
     max_age_seconds = 3600
   }

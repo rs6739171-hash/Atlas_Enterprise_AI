@@ -842,19 +842,30 @@ function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [h, docs, apps, met] = await Promise.all([
-        apiFetch("/health?check_db=true", identity),
-        apiFetch("/documents", identity),
-        apiFetch("/approvals", identity),
-        apiFetch("/metrics", identity),
-      ]);
-      setHealth(h);
-      setDocuments(docs);
-      setApprovals(apps);
-      setMetrics(met);
-    } catch (err) {
-      setHealth({ status: "degraded", error: err.message });
+      const baseHealth = await apiFetch("/health", identity);
+      setHealth((prev) => ({ ...(prev || {}), ...baseHealth }));
+    } catch {
+      // ignore base health error
     }
+    const [hRes, docsRes, appsRes, metRes] = await Promise.allSettled([
+      apiFetch("/health?check_db=true", identity),
+      apiFetch("/documents", identity),
+      apiFetch("/approvals", identity),
+      apiFetch("/metrics", identity),
+    ]);
+    if (hRes.status === "fulfilled") {
+      setHealth(hRes.value);
+    } else {
+      setHealth((prev) => ({
+        ...(prev || {}),
+        status: "degraded",
+        database: "error",
+        error: hRes.reason?.message,
+      }));
+    }
+    if (docsRes.status === "fulfilled") setDocuments(docsRes.value);
+    if (appsRes.status === "fulfilled") setApprovals(appsRes.value);
+    if (metRes.status === "fulfilled") setMetrics(metRes.value);
   }, [identity]);
 
   useEffect(() => {
